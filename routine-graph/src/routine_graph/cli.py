@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 from dotenv import load_dotenv
 import httpx
@@ -45,6 +46,17 @@ def open_retriever(args):
             retriever.close()
         finally:
             db.close()
+
+
+def ingest_progress():
+    """Status lines for a long ingest; stderr keeps the JSON result on stdout parseable."""
+    started = time.monotonic()
+
+    def report(message: str) -> None:
+        minutes, seconds = divmod(int(time.monotonic() - started), 60)
+        print(f"[ingest {minutes:02d}:{seconds:02d}] {message}", file=sys.stderr, flush=True)
+
+    return report
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -109,7 +121,7 @@ def main(argv: list[str] | None = None) -> None:
                 summarize_model_provider=args.chat_provider, habit_eps=args.habit_eps, habit_min_samples=args.habit_min_samples,
                 routine_eps=args.routine_eps, routine_min_samples=args.routine_min_samples, min_days=args.min_days,
                 temporal_weight=args.temporal_weight, max_sequence_length=args.max_sequence_length,
-                max_routine_candidates=args.max_routine_candidates) as pipeline:
+                max_routine_candidates=args.max_routine_candidates, progress=ingest_progress()) as pipeline:
                 events, sequences = pipeline.run(paths)
                 result = {"events_ingested": events, "stored_subsequences": sequences,
                           "habits": len(pipeline.db.get_habits()), "routines": len(pipeline.db.get_routines())}

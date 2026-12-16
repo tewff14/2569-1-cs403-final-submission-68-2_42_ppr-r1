@@ -130,7 +130,7 @@ class IngestionPipeline:
                  habit_eps: float = 0.5, habit_min_samples: int = 5, routine_eps: float = 0.5, routine_min_samples: int = 5,
                  max_sequence_length: int | None = 5, min_days: int = 2, temporal_weight: float = 0.5,
                  embedding_base_url: str | None = None, embedder=None, summarize_agent=None,
-                 max_routine_candidates: int = 2000):
+                 max_routine_candidates: int = 2000, progress=None):
         if min_days < 2:
             raise ValueError("Profiles require at least two distinct recording days")
         if habit_min_samples < 1 or routine_min_samples < 1 or habit_eps <= 0 or routine_eps <= 0:
@@ -151,6 +151,11 @@ class IngestionPipeline:
         self.max_sequence_length, self.min_days = max_sequence_length, min_days
         self.temporal_weight, self.max_routine_candidates = temporal_weight, max_routine_candidates
         self.indexes = {}
+        self._progress = progress
+
+    def _report(self, message: str) -> None:
+        if self._progress is not None:
+            self._progress(message)
 
     def _summarizer(self):
         if self.summarize_agent is None:
@@ -170,10 +175,13 @@ class IngestionPipeline:
 
     def run(self, json_paths: list[str]) -> tuple[int, int]:
         """Publish one consistent snapshot; failures keep the preceding snapshot intact."""
+        self._report(f"Reading {len(json_paths)} event files")
         with self.db.transaction():
             counts = ingest_json(json_paths, self.db, self.max_sequence_length)
             events = self.db.records("activity")
             sequences = self.db.get_sequences()
+            self._report(f"Stored {counts[0]} new activities; graph holds {len(events)} activities "
+                         f"and {len(sequences)} subsequences")
             participant_counts = Counter(sequence[1] for sequence in sequences)
             if self.max_routine_candidates and any(n > self.max_routine_candidates for n in participant_counts.values()):
                 raise ValueError(f"More than {self.max_routine_candidates} routine candidates for one participant; "
@@ -188,6 +196,7 @@ class IngestionPipeline:
                     pending.append(id_)
                 else:
                     vectors[id_] = cached
+            self._report(f"Activity embeddings: {len(vectors)} cached, {len(pending)} to embed")
             if pending:
                 embedded = self.embedder.embed_texts([texts[id_] for id_ in pending])
                 if len(embedded) != len(pending):
@@ -195,6 +204,7 @@ class IngestionPipeline:
                 for id_, vector in zip(pending, normalized_vectors(embedded)):
                     vectors[id_] = vector
                     self.db.store_event_embedding(id_, texts[id_], self.embedder.fingerprint, vector)
+                self._report(f"Embedded {len(pending)} activities")
             dimensions = {len(vector) for vector in vectors.values()}
             if len(dimensions) > 1:
                 raise ValueError("Embedding dimensions changed within a run")
@@ -205,13 +215,18 @@ class IngestionPipeline:
             habit_mapping, routine_mapping = {}, {}
             habit_rows, routine_rows = [], []
             participants = sorted({event["participant"] for event in events})
-            for participant in participants:
+            for position, participant in enumerate(participants, 1):
+                tag = f"[{position}/{len(participants)} {participant}]"
                 own_events = [event for event in events if event["participant"] == participant]
                 ids = [event["event_id"] for event in own_events]
+                self._report(f"{tag} Clustering {len(ids)} activities into habits")
                 clusters = HabitCluster([features[id_] for id_ in ids], ids, eps=self.habit_eps,
                                         min_samples=self.habit_min_samples, metric="cosine")
                 days = {event["event_id"]: event["day"] for event in own_events}
-                for members in recurring_clusters(clusters.id_to_cluster, days, self.min_days):
+                habit_clusters = recurring_clusters(clusters.id_to_cluster, days, self.min_days)
+                self._report(f"{tag} Found {len(habit_clusters)} recurring habits")
+                for number, members in enumerate(habit_clusters, 1):
+                    self._report(f"{tag} Summarising habit {number}/{len(habit_clusters)} ({len(members)} activities)")
                     profile_id = len(habit_rows)
                     observations = [id_to_event[id_] for id_ in members]
                     summary = self._summarizer().summarize_events(representative_items(observations))
@@ -221,12 +236,16 @@ class IngestionPipeline:
                 own_sequences = [sequence for sequence in sequences if sequence[1] == participant]
                 sequence_ids = [sequence[0] for sequence in own_sequences]
                 memberships = {sequence[0]: json.loads(sequence[5]) for sequence in own_sequences}
+                self._report(f"{tag} Clustering {len(sequence_ids)} subsequences into routines")
                 matrices = [np.stack([features[id_] for id_ in memberships[sequence_id]]) for sequence_id in sequence_ids]
                 clusters = RoutineCluster(matrices, sequence_ids, eps=self.routine_eps, min_samples=self.routine_min_samples,
                                           activity_ids=[memberships[sequence_id] for sequence_id in sequence_ids])
                 sequence_days = {sequence[0]: sequence[2] for sequence in own_sequences}
                 sequence_lookup = {sequence[0]: sequence for sequence in own_sequences}
-                for members in recurring_clusters(clusters.id_to_cluster, sequence_days, self.min_days):
+                routine_clusters = recurring_clusters(clusters.id_to_cluster, sequence_days, self.min_days)
+                self._report(f"{tag} Found {len(routine_clusters)} recurring routines")
+                for number, members in enumerate(routine_clusters, 1):
+                    self._report(f"{tag} Summarising routine {number}/{len(routine_clusters)} ({len(members)} occurrences)")
                     profile_id = len(routine_rows)
                     occurrences = [{"day": sequence_lookup[id_][2], "start_time": sequence_lookup[id_][6],
                                     "end_time": sequence_lookup[id_][7],
@@ -242,6 +261,7 @@ class IngestionPipeline:
             self.db.replace_routines(routine_rows)
             profile_rows = [(channel, row[0], row[1] + ": " + row[2] + " " + row[7])
                             for channel, rows in (("habit", habit_rows), ("routine", routine_rows)) for row in rows]
+            self._report(f"Embedding {len(profile_rows)} habit and routine profiles")
             profile_vectors = self.embedder.embed_texts([row[2] for row in profile_rows]) if profile_rows else []
             if len(profile_vectors) != len(profile_rows):
                 raise ValueError("Embedding provider returned the wrong number of profile vectors")
@@ -256,5 +276,8 @@ class IngestionPipeline:
                 "habit_min_samples": self.habit_min_samples, "routine_eps": self.routine_eps,
                 "routine_min_samples": self.routine_min_samples})
             self.db.set_setting("revision", uuid4().hex)
+            self._report("Committing database")
+        self._report(f"Rebuilding search indexes at {self.index_path}")
         self.indexes = load_indexes(self.db, self.index_path, rebuild=True)
+        self._report(f"Done: {len(habit_rows)} habits and {len(routine_rows)} routines")
         return counts
