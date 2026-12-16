@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Routine Graph</title>
+<script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+<style>
+  :root { --routine:#7c3aed; --habit:#0891b2; --activity:#64748b; --bg:#f8fafc; --line:#e2e8f0; --ink:#0f172a; --muted:#64748b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui, sans-serif; color:var(--ink); background:var(--bg); height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 20px; background:#fff; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0 12px 0 0; }
+  nav button { border:0; background:none; padding:8px 14px; border-radius:6px; cursor:pointer; font:inherit; color:var(--muted); }
+  nav button.active { background:#eef2ff; color:var(--ink); font-weight:600; }
+  header label { margin-left:auto; color:var(--muted); }
+  select, input[type=text], textarea { font:inherit; border:1px solid var(--line); border-radius:6px; padding:6px 8px; background:#fff; }
+  main { flex:1; min-height:0; }
+  .page { display:none; height:100%; }
+  .page.active { display:flex; }
+
+  /* chat */
+  #chat { flex-direction:column; max-width:900px; margin:0 auto; width:100%; }
+  #messages { flex:1; overflow-y:auto; padding:20px; display:flex; flex-direction:column; gap:12px; }
+  .msg { padding:10px 14px; border-radius:10px; max-width:80%; white-space:pre-wrap; }
+  .msg.user { align-self:flex-end; background:#4f46e5; color:#fff; }
+  .msg.agent { align-self:flex-start; background:#fff; border:1px solid var(--line); }
+  .msg.error { border-color:#fca5a5; background:#fef2f2; }
+  .msg details { margin-top:8px; color:var(--muted); font-size:12px; white-space:normal; }
+  .ref { display:inline-block; padding:0 6px; margin:0 1px; border-radius:4px; font-size:12px; cursor:pointer; color:#fff; }
+  .ref.routine { background:var(--routine); } .ref.habit { background:var(--habit); } .ref.activity { background:var(--activity); }
+  #composer { display:flex; gap:8px; padding:12px 20px 20px; }
+  #composer textarea { flex:1; resize:none; height:46px; }
+  button.primary { border:0; background:#4f46e5; color:#fff; padding:0 18px; border-radius:6px; cursor:pointer; font:inherit; }
+  button.primary:disabled { opacity:.5; cursor:default; }
+  .empty { color:var(--muted); text-align:center; margin:auto; }
+
+  /* graph */
+  #graph { flex-direction:row; }
+  #graph-main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #toolbar { display:flex; align-items:center; gap:14px; padding:8px 16px; background:#fff; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  #toolbar .stat { color:var(--muted); margin-left:auto; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  #cy { flex:1; min-height:0; }
+  aside { width:340px; border-left:1px solid var(--line); background:#fff; padding:16px; overflow-y:auto; }
+  aside h2 { font-size:15px; margin:4px 0 8px; }
+  aside .kind { text-transform:uppercase; font-size:11px; letter-spacing:.05em; font-weight:700; }
+  aside dl { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:13px; }
+  aside dt { color:var(--muted); }
+  aside p { font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Routine Graph</h1>
+  <nav><button data-page="chat" class="active">Chat</button><button data-page="graph">Memory graph</button></nav>
+  <label>Participant <select id="participant"></select></label>
+</header>
+<main>
+  <section id="chat" class="page active">
+    <div id="messages"><div class="empty" id="chat-empty">Ask about the participant's activities, habits or routines.</div></div>
+    <form id="composer">
+      <textarea id="question" placeholder="e.g. What does the participant usually do after lunch?"></textarea>
+      <button class="primary" id="send">Send</button>
+    </form>
+  </section>
+  <section id="graph" class="page">
+    <div id="graph-main">
+      <div id="toolbar">
+        <label><input type="checkbox" class="level" value="routine" checked><span class="dot" style="background:var(--routine)"></span>Routines</label>
+        <label><input type="checkbox" class="level" value="habit" checked><span class="dot" style="background:var(--habit)"></span>Habits</label>
+        <label><input type="checkbox" class="level" value="activity" checked><span class="dot" style="background:var(--activity)"></span>Activities</label>
+        <select id="activity-mode">
+          <option value="expanded">Activities of selected node</option>
+          <option value="linked">All activities in a habit or routine</option>
+          <option value="all">All activities</option>
+        </select>
+        <input type="text" id="filter" placeholder="Highlight label…">
+        <span class="stat" id="stat"></span>
+      </div>
+      <div id="cy"></div>
+    </div>
+    <aside id="details"><p class="empty">Click a node to see its details. Click a routine or habit to show its activities.</p></aside>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const api = (path, init) => fetch(path, init).then(async r => { const b = await r.json(); if (!r.ok) throw new Error(b.error); return b; });
+const COLORS = { routine: '#7c3aed', habit: '#0891b2', activity: '#64748b' };
+let cy, graph, selected = null, pendingFocus = null;
+
+// ---------- navigation ----------
+function show(page) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.page === page));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === page));
+  if (page === 'graph') { if (!graph || graph.participant !== $('#participant').value) loadGraph(); else { cy.resize(); focusPending(); } }
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.page));
+
+// ---------- chat ----------
+function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function withRefs(text) {
+  return escapeHtml(text).replace(/\[((?:activity|habit|routine):\d+(?:\s*,\s*(?:activity|habit|routine):\d+)*)\]/g,
+    (_, list) => list.split(/\s*,\s*/).map(ref => `<span class="ref ${ref.split(':')[0]}" data-ref="${ref}">${ref}</span>`).join(''));
+}
+function addMessage(cls, html) {
+  $('#chat-empty')?.remove();
+  const div = document.createElement('div');
+  div.className = 'msg ' + cls; div.innerHTML = html;
+  $('#messages').append(div); div.scrollIntoView({ behavior: 'smooth' });
+  return div;
+}
+$('#messages').onclick = e => { const ref = e.target.dataset?.ref; if (ref) { pendingFocus = ref; show('graph'); } };
+$('#question').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#composer').requestSubmit(); } };
+$('#composer').onsubmit = async e => {
+  e.preventDefault();
+  const question = $('#question').value.trim();
+  if (!question) return;
+  $('#question').value = ''; $('#send').disabled = true;
+  addMessage('user', escapeHtml(question));
+  const pending = addMessage('agent', '<em>Searching memory…</em>');
+  try {
+    const r = await api('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, participant: $('#participant').value }) });
+    const steps = (r.tool_calls || []).map(c => `<li>${c.tool}(${escapeHtml(JSON.stringify(c.arguments))}) → ${withRefs(c.returned.length ? '[' + c.returned.join(', ') + ']' : 'nothing')}</li>`).join('');
+    pending.innerHTML = withRefs(r.answer) +
+      (steps ? `<details><summary>${r.tool_calls.length} tool calls · ${r.evidence.length} evidence nodes</summary><ol>${steps}</ol></details>` : '');
+  } catch (err) {
+    pending.classList.add('error'); pending.textContent = 'Error: ' + err.message;
+  } finally { $('#send').disabled = false; $('#question').focus(); }
+};
+
+// ---------- graph ----------
+async function loadGraph() {
+  $('#stat').textContent = 'Loading…';
+  graph = await api('/api/graph?participant=' + encodeURIComponent($('#participant').value));
+  selected = null;
+  $('#details').innerHTML = '<p class="empty">Click a node to see its details. Click a routine or habit to show its activities.</p>';
+  if (cy) cy.destroy();
+  cy = cytoscape({
+    container: $('#cy'), wheelSensitivity: 0.2, minZoom: 0.05,
+    elements: [
+      ...graph.nodes.map(n => ({ data: { ...n, name: n.label.length > 32 ? n.label.slice(0, 30) + '…' : n.label } })),
+      ...graph.edges.map((e, i) => ({ data: { id: 'e' + i, ...e } })),
+    ],
+    style: [
+      { selector: 'node', style: { 'background-color': n => COLORS[n.data('level')], label: 'data(name)', 'font-size': 11,
+          'text-valign': 'bottom', 'text-margin-y': 4, 'text-wrap': 'wrap', 'text-max-width': 120, color: '#0f172a' } },
+      { selector: 'node[level="routine"]', style: { shape: 'round-rectangle', width: n => 30 + 2 * Math.sqrt(n.data('observation_count')), height: 30, 'font-size': 12, 'font-weight': 600 } },
+      { selector: 'node[level="habit"]', style: { shape: 'ellipse', width: n => 20 + 2 * Math.sqrt(n.data('observation_count')), height: n => 20 + 2 * Math.sqrt(n.data('observation_count')) } },
+      { selector: 'node[level="activity"]', style: { width: 10, height: 10, label: '', opacity: .8 } },
+      { selector: 'edge', style: { width: 1, 'line-color': '#cbd5e1', 'curve-style': 'straight', opacity: .6 } },
+      { selector: 'edge[relation="contains"]', style: { width: e => 1 + Math.min(6, Math.log2(e.data('weight') + 1)), 'line-color': '#c4b5fd' } },
+      { selector: '.hidden', style: { display: 'none' } },
+      { selector: '.faded', style: { opacity: .12 } },
+      { selector: ':selected', style: { 'border-width': 3, 'border-color': '#f59e0b' } },
+      { selector: '.match', style: { 'border-width': 3, 'border-color': '#ef4444' } },
+    ],
+    layout: { name: 'preset' },
+  });
+  cy.on('tap', 'node', e => select(e.target.id()));
+  cy.on('tap', e => { if (e.target === cy) select(null); });
+  cy.on('mouseover', 'node[level="activity"]', e => e.target.style('label', e.target.data('name')));
+  cy.on('mouseout', 'node[level="activity"]', e => e.target.removeStyle('label'));
+  refresh(true);
+  focusPending();
+}
+
+function parentOf(activity) {  // the habit or routine an activity is drawn beneath
+  const incoming = activity.incomers('node');
+  return incoming.filter('[level="habit"]')[0] || incoming.filter('[level="routine"]')[0] || null;
+}
+
+function refresh(fit) {
+  const levels = new Set([...document.querySelectorAll('.level:checked')].map(c => c.value));
+  const mode = $('#activity-mode').value;
+  const sel = selected && cy.getElementById(selected);
+  const expanded = sel && sel.data('level') !== 'activity' ? sel.successors('node[level="activity"]') : cy.collection();
+  cy.nodes().forEach(n => {
+    const level = n.data('level');
+    let visible = levels.has(level);
+    if (visible && level === 'activity') {
+      visible = mode === 'all' || (mode === 'linked' && n.indegree() > 0) || expanded.has(n) || n.id() === selected;
+    }
+    n.toggleClass('hidden', !visible);
+  });
+  layout();
+  const shown = cy.nodes().not('.hidden');
+  $('#stat').textContent = ['routine', 'habit', 'activity'].map(l => `${shown.filter(`[level="${l}"]`).length} ${l === 'activity' ? 'activities' : l + 's'}`).join(' · ');
+  applyFilter();
+  if (fit) cy.fit(cy.nodes().not('.hidden'), 40);
+}
+
+function layout() {  // three horizontal bands: routines, habits, activities grouped under their parent
+  const SPACING = 180, Y = { routine: 0, habit: 260, activity: 520 };
+  const visible = l => cy.nodes(`[level="${l}"]`).not(".hidden");
+  const routines = visible('routine').sort((a, b) => b.data('observation_count') - a.data('observation_count'));
+  const x = new Map();
+  routines.forEach((n, i) => x.set(n.id(), i * SPACING));
+  // habits ordered by the mean position of the routines that contain them
+  const habits = visible('habit').map(h => {
+    const xs = h.incomers('node[level="routine"]').map(r => x.get(r.id())).filter(v => v !== undefined);
+    return { h, key: xs.length ? xs.reduce((a, b) => a + b) / xs.length : Infinity };
+  }).sort((a, b) => a.key - b.key);
+  habits.forEach(({ h }, i) => x.set(h.id(), i * SPACING));
+  const center = (ids, width) => ids.forEach(id => x.set(id, x.get(id) - width / 2));
+  center(routines.map(n => n.id()), (routines.length - 1) * SPACING);
+  center(habits.map(({ h }) => h.id()), (habits.length - 1) * SPACING);
+  routines.forEach(n => n.position({ x: x.get(n.id()), y: Y.routine }));
+  habits.forEach(({ h }) => h.position({ x: x.get(h.id()), y: Y.habit }));
+  // activities: one grid block per parent, blocks laid left to right in parent order
+  const groups = new Map();
+  visible('activity').forEach(a => {
+    const p = parentOf(a), key = p ? p.id() : 'unlinked';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(a);
+  });
+  const ordered = [...groups.entries()].sort((a, b) => (x.get(a[0]) ?? Infinity) - (x.get(b[0]) ?? Infinity));
+  const COLS = 8, CELL = 18, GAP = 40;
+  const widths = ordered.map(([, list]) => Math.min(COLS, list.length) * CELL);
+  let cursor = -(widths.reduce((a, b) => a + b, 0) + GAP * (ordered.length - 1)) / 2;
+  ordered.forEach(([, list], g) => {
+    list.sort((a, b) => (a.data('day') + a.data('start_time')).localeCompare(b.data('day') + b.data('start_time')));
+    list.forEach((a, i) => a.position({ x: cursor + (i % COLS) * CELL, y: Y.activity + Math.floor(i / COLS) * CELL }));
+    cursor += widths[g] + GAP;
+  });
+}
+
+function applyFilter() {
+  const term = $('#filter').value.trim().toLowerCase();
+  cy.nodes().removeClass('match faded');
+  if (term) {
+    const hits = cy.nodes().not('.hidden').filter(n => n.data('label').toLowerCase().includes(term));
+    hits.addClass('match');
+    cy.nodes().not('.hidden').difference(hits).addClass('faded');
+  }
+}
+
+async function select(id) {
+  selected = id;
+  cy.nodes().unselect();
+  refresh(false);
+  if (!id) { $('#details').innerHTML = '<p class="empty">Click a node to see its details.</p>'; return; }
+  const n = cy.getElementById(id);
+  n.select();
+  const neighbourhood = n.closedNeighborhood().union(n.successors());
+  cy.animate({ fit: { eles: neighbourhood.nodes().not('.hidden'), padding: 60 }, duration: 300 });
+  const level = n.data('level');
+  const record = await api('/api/node?id=' + encodeURIComponent(id));
+  const meta = record.metadata || {};
+  const rows = level === 'activity'
+    ? [['Day', record.day], ['Time', `${record.start_time} – ${record.end_time}`], ['Location', meta.location], ['Objects', (meta.interacted_objects || []).join(', ')]]
+    : [['Observations', record.observation_count], ['Days', record.day_count], ['Typical time', meta.typical_start_time && `${meta.typical_start_time} – ${meta.typical_end_time}`],
+       ['Median duration', meta.median_duration_seconds && `${Math.round(meta.median_duration_seconds / 60)} min`]];
+  const linked = n.outgoers('node');
+  const counts = ['habit', 'activity'].map(l => [l, linked.filter(`[level="${l}"]`).length]).filter(([, c]) => c);
+  const parents = n.incomers('node').map(p => `<span class="ref ${p.data('level')}" data-ref="${p.id()}">${escapeHtml(p.data('label'))}</span>`).join(' ');
+  $('#details').innerHTML = `
+    <div class="kind" style="color:${COLORS[level]}">${level} · ${id}</div>
+    <h2>${escapeHtml(record.label)}</h2>
+    <dl>${rows.filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${escapeHtml(String(v))}</dd>`).join('')}
+        ${counts.map(([l, c]) => `<dt>Linked ${l === 'activity' ? 'activities' : 'habits'}</dt><dd>${c}</dd>`).join('')}</dl>
+    <p>${escapeHtml(record.description)}</p>
+    ${parents ? `<div class="kind" style="color:var(--muted)">Part of</div><p>${parents}</p>` : ''}`;
+}
+$('#details').onclick = e => { const ref = e.target.dataset?.ref; if (ref) select(ref); };
+
+function focusPending() {
+  if (!pendingFocus || !cy) return;
+  const id = pendingFocus; pendingFocus = null;
+  if (cy.getElementById(id).length) select(id);
+}
+
+document.querySelectorAll('.level').forEach(c => c.onchange = () => refresh(true));
+$('#activity-mode').onchange = () => refresh(true);
+$('#filter').oninput = applyFilter;
+$('#participant').onchange = () => { graph = null; if ($('#graph').classList.contains('active')) loadGraph(); };
+
+api('/api/participants').then(list => {
+  $('#participant').innerHTML = list.map(p => `<option>${escapeHtml(p)}</option>`).join('');
+});
+</script>
+</body>
+</html>

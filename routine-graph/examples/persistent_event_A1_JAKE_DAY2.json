@@ -1,0 +1,25 @@
+[
+  {
+    "label": "drinking coffee",
+    "description": "The participant drinks coffee from a mug in the kitchen.",
+    "start_time": "08:00:00",
+    "end_time": "08:10:00",
+    "location": "kitchen",
+    "interacted_objects": [
+      "mug"
+    ],
+    "date": "2026-11-03"
+  },
+  {
+    "label": "washing dishes",
+    "description": "The participant washes the mug and dishes at the kitchen sink.",
+    "start_time": "08:15:00",
+    "end_time": "08:25:00",
+    "location": "kitchen",
+    "interacted_objects": [
+      "mug",
+      "dishes"
+    ],
+    "date": "2026-11-03"
+  }
+]

@@ -5,37 +5,40 @@ build/
 dist/
 wheels/
 *.egg-info
+.ruff_cache/
 
 # Virtual environments
 .venv
 
-#Environment varriables
+# Environment variables (secrets)
 .env
 
-#Agent doc
+# Agent working notes
 HANDOFF.md
-GLOSSARY.md
+routine-graph/docs/handoff-*.md
 
 .DS_Store
 
-#Generated memory and vector indexes
+# Generated memory and vector indexes
 data/
 
-#MLflow local backend store and artifacts
+# MLflow local backend store and artifacts
 mlflow.db
 mlruns/
 mlartifacts/
 
-#Superseded runs and earlier document revisions, kept locally only
+# Superseded runs and earlier document revisions, kept locally only
 archive/
 
-paper
+# Thesis sources and drafts; the submitted report is in final_reports/
+paper/
 
-examples
+# Demo video is hosted externally; only its link is committed (demo/)
+*.mp4
 
-docs
+# Instruction-video generator and its renders; not part of the submission
+video_generation/
 
-tests
-
-
-
+# Markdown in the program folder stays local, except the README that pyproject.toml needs
+routine-graph/**/*.md
+!routine-graph/README.md

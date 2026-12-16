@@ -14,6 +14,19 @@ remains available as individual activities.
 Evaluated on the **EgoMemReason** benchmark (500 multiple-choice questions over EgoLife: 6 participants, 7 days
 each, about 265 hours of video): **46.0% overall accuracy**, 6.4 points above the strongest published baseline.
 
+## CS403 final submission (project 68-2_42_ppr-r1)
+
+Senior project, Computer Science, Faculty of Science and Technology, Thammasat University, semester 1/2569:
+*Inferring Individual Daily Routine Patterns from Lifelog Images Using Temporal Activity Graphs*.
+
+| Path | Contents |
+|---|---|
+| [`final_reports/`](final_reports/) | The signed final report (`69-1_CS403_68-2_42_ppr-r1.pdf`) and the Thai and English abstracts (UTF-8 text) |
+| [`demo/`](demo/) | `69-1_CS403_68-2_42_ppr-r1_demo_link.txt`: link to the installation and usage demo video |
+| [`routine-graph/`](routine-graph/) | The program: source code, scripts, tests, docs and results, laid out as in [Repository layout](#repository-layout) |
+
+To install and try the program: [Setup](#setup), then [Quick start](#quick-start) and [Dashboard](#dashboard).
+
 ## Results
 
 Accuracy (%) on EgoMemReason, single runs at an agent step budget of 15. Baselines are as published by the
@@ -57,56 +70,69 @@ endpoint (see [Stage 4](#stage-4--score-and-report)).
 ## Repository layout
 
 ```
-src/routine_graph/        the system itself
-  cli.py                  `routine-graph` command: ingest, search, ask, show, timeline, stats
-  models.py               activity, subsequence and profile types
-  ingestion/              ingest.py pipeline; habit_clustering.py; routine_clustering.py (DTW + DBSCAN)
-  database/               sqlite_controller.py (source of truth), faiss_controller.py, indexes.py
-  retrieval.py            the three retrieval channels, plus evidence traversal
-  agent/                  query_agent.py (tool-calling QA loop), summarize_agent.py (profile text)
-  utils/                  embedding.py; k_distance.py (DBSCAN eps tuning plots)
-  build_snapshots.py      builds one graph per day range (days 1-2 ... 1-7) for leak-free evaluation
-  eval_egomemreason.py    time-bounded EgoMemReason evaluation and the five ablation configurations
-  tracking.py             MLflow setup, resource accounting, storage measurement
-src/persistent_memory/    video -> activity text extraction
-  extract_egolife.py      local extraction from raw EgoLife video (POSIX only; see Platform)
-  egolife_hf_stream.py    the same extractor over clips streamed from Hugging Face
-src/dataset/              EgoLife and HD-EPIC dataset loaders
-scripts/                  experiment orchestration and analysis
-  run_ablation_matrix.sh  one sweep: five ablations at one step budget, resumable
-  finish_matrix.sh        runs the remaining sweeps in sequence
-  score_submissions.py    scores every run against the held-out key via the benchmark endpoint
-  analyse_results.py      aggregates the run directories into report_data.json
-  make_report.py          builds reports/routine_graph_ablation_report.pdf
-  backfill_traces.py      rebuilds MLflow traces from answers.jsonl
-  audit/                  leak_audit.py, label_leak.py, day1_check.py -- evaluation integrity checks
-reports/                  results of record: scores CSVs, leakage.json, figures, results_chapter.tex
-tests/                    unittest suite (44 tests)
-docs/                     implementation plan and architecture decision records
-examples/                 two-day synthetic input for a smoke test
+README.md                   this file
+final_reports/              signed report PDF, Thai and English abstracts
+demo/                       link to the demo video
+routine-graph/              the program; run every command from this folder
+  README.md                 short pointer back to this file
+  pyproject.toml, uv.lock   dependencies, pinned
+  .env.example              template for the API keys in .env
+  src/routine_graph/        the system itself
+    cli.py                  `routine-graph` command: ingest, search, ask, chat, show, timeline, stats
+    chat.py                 interactive terminal chat with the agent (`routine-graph chat`)
+    models.py               activity, subsequence and profile types
+    ingestion/              ingest.py pipeline; habit_clustering.py; routine_clustering.py (DTW + DBSCAN)
+    database/               sqlite_controller.py (source of truth), faiss_controller.py, indexes.py
+    retrieval.py            the three retrieval channels, plus evidence traversal
+    agent/                  query_agent.py (tool-calling QA loop), summarize_agent.py (profile text)
+    dashboard/              local web UI: graph explorer and question box (server.py, static/index.html)
+    utils/                  embedding.py; k_distance.py (DBSCAN eps tuning plots)
+    build_snapshots.py      builds one graph per day range (days 1-2 ... 1-7) for leak-free evaluation
+    eval_egomemreason.py    time-bounded EgoMemReason evaluation and the five ablation configurations
+    tracking.py             MLflow setup, resource accounting, storage measurement
+  src/persistent_memory/    video -> activity text extraction
+    extract_egolife.py      local extraction from raw EgoLife video
+    egolife_hf_stream.py    the same extractor over clips streamed from Hugging Face
+  src/dataset/              EgoLife and HD-EPIC dataset loaders
+  scripts/                  experiment orchestration and analysis
+    run_ablation_matrix.sh  one sweep: five ablations at one step budget, resumable
+    finish_matrix.sh        runs the remaining sweeps in sequence
+    score_submissions.py    scores every run against the held-out key via the benchmark endpoint
+    analyse_results.py      aggregates the run directories into report_data.json
+    make_report.py          builds reports/routine_graph_ablation_report.pdf
+    backfill_traces.py      rebuilds MLflow traces from answers.jsonl
+    audit/                  leak_audit.py, label_leak.py, day1_check.py -- evaluation integrity checks
+  reports/                  results of record: scores CSVs, leakage.json, figures, results_chapter.tex
+  tests/                    unittest suite (50 tests)
+  examples/                 two-day synthetic input for a smoke test
 ```
 
 ### Not in version control
 
-`.gitignore` keeps generated and document files out of git, so a fresh clone contains code, `scripts/` and
-`reports/` only. Present in the working directory but untracked:
+`.gitignore` keeps generated data, experiment tracking and the thesis sources out of git. A clone contains the
+code, scripts, tests, docs, the example input, `reports/` and the submission folders. These stay on the author's
+machine only (paths inside `routine-graph/` unless shown at the root):
 
 | Path | Size | What it is |
 |---|---|---|
 | `data/` | ~600 MB | Extracted events, graph databases, FAISS indexes, snapshots, all run outputs |
 | `mlflow.db`, `mlruns/` | ~360 MB | MLflow backend store and artifacts for every tracked run |
-| `paper/` | ~26 MB | Thesis PDF and LaTeX sources (`paper/thesis/`), figures, references, related work |
-| `archive/` | ~14 MB | Superseded runs and earlier document revisions, kept for provenance |
-| `docs/`, `tests/`, `examples/`, `GLOSSARY.md` | small | Design records, test suite, example input, terminology |
+| `paper/` (root) | ~26 MB | Thesis PDF and LaTeX sources (`paper/thesis/`), figures, references, related work |
+| `archive/` (root) | ~14 MB | Superseded runs and earlier document revisions, kept for provenance |
 
-If the submission is a git clone rather than the directory, the test suite, design records and thesis document
-must be supplied alongside it.
+`data/` is not in the repository (about 600 MB, and derived from the EgoLife dataset, which is distributed under
+its own licence). The [Quick start](#quick-start) example needs none of it. To reproduce the experiment from a
+clone, obtain EgoLife and run the stages below from Stage 1.
 
 ## Setup
 
-Python 3.11+ and [uv](https://docs.astral.sh/uv/):
+Python 3.11+ and [uv](https://docs.astral.sh/uv/). **Every command in this README runs from the
+`routine-graph/` folder**, where `pyproject.toml` is; all paths (`data/`, `reports/`, `scripts/`, ...) are
+relative to it.
 
 ```sh
+git clone <repository-URL>
+cd <repository-folder>/routine-graph
 uv sync
 cp .env.example .env     # then fill in the keys you need
 ```
@@ -146,9 +172,14 @@ lock file on this machine has previously replaced working binary wheels:
 
 ### Platform
 
-Everything except Stage 1 runs on Windows, macOS and Linux. `persistent_memory/extract_egolife.py` imports
-`fcntl` for its run lock, which exists only on POSIX, so **extraction requires macOS or Linux** (plus `ffmpeg` on
-`PATH`). The extracted events are committed to `data/`, so Stages 2–4 do not need to repeat it.
+Everything, including Stage 1, runs on Windows, macOS and Linux; Stage 1 also needs `ffmpeg` on `PATH`. On
+Windows, use Git Bash for the commands in this README, and if Smart App Control (or another App Control policy) is
+on, it can block the native libraries (`faiss`, `scikit-learn`) with "DLL load failed"; turn it off or use WSL.
+
+The extractor holds a lock on `run.lock` in its output folder for the whole run (`fcntl` on macOS/Linux,
+`msvcrt` on Windows), so a second extraction started on the same folder stops at once instead of paying for the
+same windows twice and interleaving writes. The lock is released when the process ends, even after a crash. On the author's machine the extracted events are kept in `data/` (not in the repository), so Stages 2–4
+can start from them there.
 
 ## Quick start
 
@@ -164,9 +195,16 @@ uv run routine-graph search 'drinking coffee' --channel habit --participant A1_J
 uv run routine-graph show routine 0 --participant A1_JAKE
 uv run routine-graph timeline 1 --direction after
 uv run routine-graph ask 'What do I usually do after drinking coffee?' --participant A1_JAKE
+
+# Talk to the agent interactively; --trace prints each tool call it makes.
+uv run routine-graph chat --participant A1_JAKE --trace
 ```
 
-All commands print JSON. `--db` and `--index` (after the subcommand) override `data/routine_graph.db` and
+In `chat`, each question gets a full agent run, and the last three exchanges are passed along so follow-ups such
+as "and after that?" resolve; evidence is still retrieved afresh for every answer. Commands: `/participant ID`,
+`/people`, `/trace`, `/evidence` (nodes behind the last answer), `/clear`, `/help`, `/quit`.
+
+All commands except `chat` print JSON. `--db` and `--index` (after the subcommand) override `data/routine_graph.db` and
 `data/events.faiss`. The module entry point is equivalent: `uv run python -m routine_graph --help`.
 
 `search --channel all` searches the three channels separately; filtering applies before the top results are
@@ -178,6 +216,22 @@ events keep that order; a next link does not assert that the earlier event ended
 `ask` uses bounded LangChain tool calls to search channels, inspect supporting evidence and follow activity order.
 With multiple participants, pass `--participant`. Answers cite node IDs and the JSON includes the nodes observed
 during retrieval. Similarity scores measure embedding proximity, not confidence or frequency.
+
+## Dashboard
+
+A local web page for exploring a built graph and asking questions about it. It uses only the standard library's
+HTTP server, so it needs nothing beyond `uv sync`. Build a graph first (the Quick start example is enough), then:
+
+```sh
+uv run python -m routine_graph.dashboard
+# Routine Graph dashboard on http://127.0.0.1:8765
+```
+
+Open <http://127.0.0.1:8765> in a browser. Choose a participant to draw the routine → habit → activity graph;
+click a node to see its record and the evidence it links to; type a question to run the same agent as
+`routine-graph ask` (this needs the chat and embedding keys in `.env`). Options: `--db`, `--index` (default
+`data/routine_graph.db`, `data/events.faiss`), `--chat-model`, `--chat-provider`, `--max-steps`, `--host`, `--port`.
+Stop it with Ctrl+C.
 
 ## Input format
 
@@ -224,7 +278,7 @@ before it.
 
 ### Stage 1 — extract activities from video
 
-**macOS or Linux only** (see Platform). Reduces raw EgoLife video to one linear timeline per participant/day: at
+Any OS, with `ffmpeg` on `PATH` (see Platform). Reduces raw EgoLife video to one linear timeline per participant/day: at
 most one ongoing activity, never overlapping. Defaults are 120-second windows within a single participant/day and
 continuous recording segment, 0.25 video fps, a 320-pixel maximum frame dimension preserving aspect ratio, and
 mono 16 kHz / 32 kbps MP3 audio.
@@ -341,6 +395,9 @@ describe days the questioner had not yet reached. The full matrix of 25 runs cos
 # Accuracy against the held-out key, via the benchmark's scoring endpoint.
 uv run --no-project --with gradio_client python scripts/score_submissions.py
 
+# Or score one run only (written to reports/scores/demo/, leaving the results of record alone).
+uv run --no-project --with gradio_client python scripts/score_submissions.py --run full_steps15_rep1
+
 # Aggregate the run directories, then build the report PDF.
 uv run python scripts/analyse_results.py
 uv run --with reportlab python scripts/make_report.py
@@ -429,13 +486,12 @@ a `timing` attribute saying which applies.
 PYTHONPATH=src uv run --with huggingface_hub python -m unittest discover -s tests -v
 ```
 
-44 tests over real SQLite, FAISS, clustering, CLI commands and the LangChain tool loop, using deterministic
+50 tests over real SQLite, FAISS, clustering, CLI commands and the LangChain tool loop, using deterministic
 embedding and chat substitutes. Embedding HTTP requests are checked against mocked responses, covering request
 format, batching, response order, missing credentials and invalid vectors. No API keys or model downloads are
 needed.
 
-On Windows, `tests/test_raw_extraction.py` (15 tests) and `tests/test_hf_stream.py` (5) cannot be imported because
-the extractor they exercise needs POSIX `fcntl`; the remaining **24 tests pass**. All 44 pass on macOS and Linux.
+All 50 pass on Windows, macOS and Linux.
 
 ### Evaluation integrity
 
@@ -470,15 +526,12 @@ question.
 - Routine coverage is low (3–14% of subsequences), and eps is tuned globally rather than per participant.
 - DTW is quadratic in candidate subsequences; the guard exists because of it. Scaling is unvalidated beyond this
   dataset.
-- Extraction requires POSIX and `ffmpeg`.
+- Extraction requires `ffmpeg`.
 - Gemini 3 tool calling through an OpenAI-compatible endpoint fails with HTTP 400 (the adapter drops the required
   thought signatures), so agents must use the native `google_genai` provider; plain summaries over the
   OpenAI-compatible endpoint work. `gemini-3.8-flash` also rejects `thinkingLevel: minimal` — use `low`.
 
 ## Further reading
 
-[GLOSSARY.md](GLOSSARY.md) fixes the terminology used throughout (activity, day event sequence, activity
-subsequence, habit, routine, profile, retrieval channel). [docs/implementation-plan.md](docs/implementation-plan.md)
-records the planned design and [docs/adr/](docs/adr/) the two accepted architecture decisions: requiring recurrence
-across days, and deriving the graph and vector indexes from SQLite. The written thesis and its LaTeX sources are in
-`paper/`, and the results chapter corresponding to the tables above is `reports/results_chapter.tex`.
+The final report, with the full method, design decisions and terminology, is in `final_reports/`, and the
+results chapter corresponding to the tables above is `reports/results_chapter.tex`.
